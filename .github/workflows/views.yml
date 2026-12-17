@@ -1,0 +1,56 @@
+name: TikTok Views Engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'TikTok video URL'
+        required: true
+      count:
+        description: 'Number of views/likes'
+        required: true
+        default: '100'
+      type:
+        description: 'views or likes'
+        required: true
+        default: 'views'
+      order_id:
+        description: 'Order ID for tracking'
+        required: true
+      callback:
+        description: 'Callback URL'
+        required: true
+
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      INPUT_URL: ${{ github.event.inputs.url }}
+      INPUT_COUNT: ${{ github.event.inputs.count }}
+      INPUT_TYPE: ${{ github.event.inputs.type }}
+      INPUT_ORDER_ID: ${{ github.event.inputs.order_id }}
+      INPUT_CALLBACK: ${{ github.event.inputs.callback }}
+      CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache Playwright
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-chromium-v2
+
+      - name: Install
+        run: |
+          pip install playwright httpx
+          playwright install chromium --with-deps
+
+      - name: Deliver
+        run: python viewer.py
