@@ -7,14 +7,21 @@ import json
 import os
 import random
 import sys
+import time
+import traceback
 import httpx
 from playwright.async_api import async_playwright
 
+# force unbuffered output for GitHub Actions logs
+sys.stdout.reconfigure(line_buffering=True)
+sys.stderr.reconfigure(line_buffering=True)
+
+print(f"[{time.strftime('%H:%M:%S')}] Engine module loaded", flush=True)
+
 # ── Config ─────────────────────────────────────────────
-PARALLEL = 5          # concurrent browser tabs
-WATCH_MIN = 8         # min seconds to watch
-WATCH_MAX = 20        # max seconds to watch
-RETRY_FAILS = 2       # retry failed views
+PARALLEL = 5
+WATCH_MIN = 5
+WATCH_MAX = 15
 
 MOBILE_UAS = [
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4.1 Mobile/15E148 Safari/604.1",
@@ -36,7 +43,7 @@ REFERRERS = [
     "https://www.instagram.com/",
     "https://www.facebook.com/",
     "https://www.snapchat.com/",
-    "",  # direct
+    "",
     "",
 ]
 
@@ -56,13 +63,13 @@ window.chrome = { runtime: {} };
 delete navigator.__proto__.webdriver;
 """
 
-# ── Cookies for likes (load from file if exists) ──────
+# ── Cookies for likes ──────
 COOKIES = []
 COOKIES_FILE = "cookies.json"
 if os.path.exists(COOKIES_FILE):
     with open(COOKIES_FILE) as f:
         COOKIES = json.load(f)
-    print(f"🔑 Loaded {len(COOKIES)} cookie sets for likes")
+    print(f"[cookies] Loaded {len(COOKIES)} cookie sets", flush=True)
 
 
 # ── Single view ───────────────────────────────────────
@@ -84,7 +91,6 @@ async def do_view(browser, url, idx, total, do_like=False):
     if ref:
         await ctx.set_extra_http_headers({"Referer": ref})
 
-    # inject cookies for likes
     if do_like and COOKIES:
         cookie_set = COOKIES[idx % len(COOKIES)]
         await ctx.add_cookies(cookie_set)
@@ -95,8 +101,8 @@ async def do_view(browser, url, idx, total, do_like=False):
     ok = False
     liked = False
     try:
-        await page.goto(url, wait_until="domcontentloaded", timeout=25000)
-        await asyncio.sleep(random.uniform(2, 5))
+        await page.goto(url, wait_until="domcontentloaded", timeout=20000)
+        await asyncio.sleep(random.uniform(1, 3))
 
         # dismiss popups
         for sel in [
@@ -105,16 +111,16 @@ async def do_view(browser, url, idx, total, do_like=False):
         ]:
             try:
                 btn = page.locator(sel).first
-                if await btn.is_visible(timeout=1500):
+                if await btn.is_visible(timeout=1000):
                     await btn.click()
-                    await asyncio.sleep(0.5)
+                    await asyncio.sleep(0.3)
             except:
                 pass
 
         # click video to play
         try:
             vid = page.locator("video").first
-            if await vid.is_visible(timeout=4000):
+            if await vid.is_visible(timeout=3000):
                 await vid.click()
         except:
             pass
@@ -131,25 +137,25 @@ async def do_view(browser, url, idx, total, do_like=False):
             ]:
                 try:
                     lb = page.locator(sel).first
-                    if await lb.is_visible(timeout=2000):
+                    if await lb.is_visible(timeout=1500):
                         await lb.click()
                         liked = True
-                        await asyncio.sleep(random.uniform(1, 2))
+                        await asyncio.sleep(random.uniform(0.5, 1))
                         break
                 except:
                     pass
 
         # natural scroll
-        for _ in range(random.randint(1, 3)):
-            await page.mouse.wheel(0, random.randint(60, 250))
-            await asyncio.sleep(random.uniform(0.3, 1.5))
+        for _ in range(random.randint(1, 2)):
+            await page.mouse.wheel(0, random.randint(60, 200))
+            await asyncio.sleep(random.uniform(0.2, 0.8))
 
         ok = True
-        like_txt = " ❤️" if liked else ""
-        print(f"  ✓ [{idx}/{total}] {watch_time:.0f}s{like_txt}")
+        like_txt = " +like" if liked else ""
+        print(f"  ok [{idx}/{total}] {watch_time:.0f}s{like_txt}", flush=True)
 
     except Exception as e:
-        print(f"  ✗ [{idx}/{total}] {str(e)[:60]}")
+        print(f"  fail [{idx}/{total}] {str(e)[:80]}", flush=True)
     finally:
         await ctx.close()
 
@@ -172,70 +178,84 @@ async def run_batch(browser, url, start, batch_size, total, do_like):
 
 # ── Main ──────────────────────────────────────────────
 async def main():
+    print(f"[{time.strftime('%H:%M:%S')}] main() started", flush=True)
+
     url = os.environ.get("INPUT_URL", "")
-    count = int(os.environ.get("INPUT_COUNT", "100"))
+    count = int(os.environ.get("INPUT_COUNT", "10"))
     job_type = os.environ.get("INPUT_TYPE", "views")
     order_id = os.environ.get("INPUT_ORDER_ID", "")
     callback = os.environ.get("INPUT_CALLBACK", "")
 
     if not url:
-        print("❌ No URL provided")
+        print("ERROR: No URL provided", flush=True)
         return
 
     do_like = (job_type == "likes")
     if do_like and not COOKIES:
-        print("⚠️ Likes requested but no cookies.json — doing views only")
+        print("WARN: Likes requested but no cookies — doing views only", flush=True)
         do_like = False
 
-    print(f"🎬 Order #{order_id}")
-    print(f"📹 {url}")
-    print(f"📦 {count} {'likes' if do_like else 'views'}")
-    print(f"⚡ {PARALLEL} parallel\n")
+    print(f"Order: #{order_id}", flush=True)
+    print(f"URL: {url}", flush=True)
+    print(f"Target: {count} {'likes' if do_like else 'views'}", flush=True)
+    print(f"Parallel: {PARALLEL}", flush=True)
 
     total_ok = 0
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            headless=True,
-            args=[
-                "--disable-blink-features=AutomationControlled",
-                "--disable-dev-shm-usage",
-                "--no-sandbox",
-                "--disable-setuid-sandbox",
-            ],
-        )
+    print(f"[{time.strftime('%H:%M:%S')}] Starting Playwright...", flush=True)
+    try:
+        async with async_playwright() as p:
+            print(f"[{time.strftime('%H:%M:%S')}] Playwright ready, launching browser...", flush=True)
+            browser = await p.chromium.launch(
+                headless=True,
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--disable-dev-shm-usage",
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-gpu",
+                ],
+            )
+            print(f"[{time.strftime('%H:%M:%S')}] Browser launched OK", flush=True)
 
-        done = 0
-        while done < count:
-            batch = min(PARALLEL, count - done)
-            ok = await run_batch(browser, url, done, batch, count, do_like)
-            total_ok += ok
-            done += batch
+            done = 0
+            while done < count:
+                batch = min(PARALLEL, count - done)
+                print(f"  batch {done+1}-{min(done+batch, count)}/{count}...", flush=True)
+                ok = await run_batch(browser, url, done, batch, count, do_like)
+                total_ok += ok
+                done += batch
 
-            # progress
-            pct = int(done / count * 100)
-            print(f"  📊 {done}/{count} ({pct}%)")
+                pct = int(done / count * 100)
+                print(f"  progress: {done}/{count} ({pct}%) — {total_ok} ok", flush=True)
 
-            # gap between batches
-            if done < count:
-                await asyncio.sleep(random.uniform(2, 6))
+                if done < count:
+                    await asyncio.sleep(random.uniform(1, 4))
 
-        await browser.close()
+            await browser.close()
+            print(f"[{time.strftime('%H:%M:%S')}] Browser closed", flush=True)
 
-    print(f"\n✅ Done — {total_ok}/{count} successful")
+    except Exception as e:
+        print(f"FATAL: {e}", flush=True)
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
 
-    # callback to Cloudflare Worker (URL already has signed auth params)
+    print(f"DONE: {total_ok}/{count} successful", flush=True)
+
+    # callback
     if callback and order_id:
         try:
             async with httpx.AsyncClient() as client:
-                await client.post(callback, json={
+                resp = await client.post(callback, json={
                     "status": "done",
                     "delivered": total_ok,
                 })
-            print("📡 Callback sent")
+            print(f"Callback sent (status {resp.status_code})", flush=True)
         except Exception as e:
-            print(f"📡 Callback failed: {e}")
+            print(f"Callback failed: {e}", flush=True)
 
 
 if __name__ == "__main__":
+    print(f"[{time.strftime('%H:%M:%S')}] __main__ entry", flush=True)
     asyncio.run(main())

@@ -24,7 +24,7 @@ on:
 jobs:
   deliver:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     env:
       INPUT_URL: ${{ github.event.inputs.url }}
@@ -32,6 +32,7 @@ jobs:
       INPUT_TYPE: ${{ github.event.inputs.type }}
       INPUT_ORDER_ID: ${{ github.event.inputs.order_id }}
       INPUT_CALLBACK: ${{ github.event.inputs.callback }}
+      PYTHONUNBUFFERED: "1"
 
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +51,7 @@ jobs:
         run: |
           pip install playwright httpx
           playwright install chromium --with-deps
+          echo "--- Install done ---"
 
       - name: Deliver
-        run: python viewer.py
+        run: python -u viewer.py
