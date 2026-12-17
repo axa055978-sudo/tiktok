@@ -177,7 +177,6 @@ async def main():
     job_type = os.environ.get("INPUT_TYPE", "views")
     order_id = os.environ.get("INPUT_ORDER_ID", "")
     callback = os.environ.get("INPUT_CALLBACK", "")
-    secret = os.environ.get("CALLBACK_SECRET", "")
 
     if not url:
         print("❌ No URL provided")
@@ -225,13 +224,11 @@ async def main():
 
     print(f"\n✅ Done — {total_ok}/{count} successful")
 
-    # callback to Cloudflare Worker
-    if callback and secret and order_id:
+    # callback to Cloudflare Worker (URL already has signed auth params)
+    if callback and order_id:
         try:
             async with httpx.AsyncClient() as client:
                 await client.post(callback, json={
-                    "secret": secret,
-                    "order_id": order_id,
                     "status": "done",
                     "delivered": total_ok,
                 })

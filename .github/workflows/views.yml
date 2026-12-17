@@ -32,7 +32,6 @@ jobs:
       INPUT_TYPE: ${{ github.event.inputs.type }}
       INPUT_ORDER_ID: ${{ github.event.inputs.order_id }}
       INPUT_CALLBACK: ${{ github.event.inputs.callback }}
-      CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
 
     steps:
       - uses: actions/checkout@v4
